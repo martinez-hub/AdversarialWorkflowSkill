@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — 2026-12-23
+
+- Four new standard lenses in the `code` profile: `wrong-implementation`, `placeholders`, `workarounds` (including excuse comments) and `dead-code`. The profile goes from 6 to 10 lenses (13 with `--thorough`), so runs cost more; the published cost figures predate this.
+- Reviewers and verifiers in the `code` profile now accept evidence suited to these defects. The "concrete, reproducible trigger" rule would otherwise have refuted most of them. A comment admitting a shortfall is no longer grounds for refutation.
+- The context blurb now always carries the intent of the change (commit messages when there is no PR), and fixes must address the shortfall rather than delete the comment.
+- The fixture plants one defect per new lens plus a legitimate-comment decoy.
+
 ## 1.0.5 — 2026-10-12
 
 - Docs only. Cost figures now span both reference runs: 14–17 agents, 400k–550k tokens, ~2.5 min.

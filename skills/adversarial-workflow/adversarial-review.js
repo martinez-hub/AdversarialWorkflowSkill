@@ -42,7 +42,11 @@ const PROFILES = {
       { key: 'api-compat', prompt: 'API & backward compatibility: breaking signature/behavior changes, changed defaults, renamed/removed public symbols, exports/__all__ mismatches, serialization/format changes, stale docstrings or type hints on changed public surfaces.' },
       { key: 'tests', prompt: 'Test quality of the tests in the diff: tautological/weak assertions (checks type or presence, not value), tests that would still pass if the feature were broken or reverted, missing coverage of a key branch the diff adds, flaky/nondeterministic constructs, test-isolation leaks (global/registry/env mutation).' },
       { key: 'security', prompt: 'Security: injection (shell/SQL/path/template), unsafe deserialization/eval, secrets in code/logs, SSRF, unsafe file/temp handling, TOCTOU, missing authz checks, unsafe defaults. Only real, reachable issues introduced or exposed by this diff.' },
-      { key: 'semantic-subtle', prompt: 'Subtle/semantic bugs: closure/late-binding captures, mutable default args, shadowed names, sign/unit/precision errors, dead code, copy-paste errors, comment/docstring claims that contradict the code, concurrency/ordering hazards, platform/version-specific runtime failures.' },
+      { key: 'semantic-subtle', prompt: 'Subtle/semantic bugs: closure/late-binding captures, mutable default args, shadowed names, sign/unit/precision errors, copy-paste errors, comment/docstring claims that contradict the code, concurrency/ordering hazards, platform/version-specific runtime failures.' },
+      { key: 'wrong-implementation', prompt: 'Wrong implementation: code that runs but does not do what it was meant to do. Establish the intent first (PR/commit message, docstring, name, spec, tests, callers), then compare it with what the code computes. Look for: a different algorithm or formula than the one named, a requirement silently dropped or only handled for the happy path, a parameter or option accepted but ignored, results special-cased to satisfy the tests, a library/API used contrary to its contract, a claimed fix that leaves the root cause in place. Quote the stated intent and give an input whose result contradicts it.' },
+      { key: 'placeholders', prompt: 'Placeholders & unfinished work presented as done: stubs (pass, ..., NotImplementedError, TODO/FIXME bodies), hardcoded/dummy/sample return values, mock or fake data in production paths, functions that report success without doing the work, invented URLs/keys/IDs, empty handlers, "coming soon" branches, skipped or empty tests. Search the added lines for the markers, but also read the bodies: the worst placeholders carry no marker. NOT placeholders: abstract methods, protocol/interface definitions, intentional no-ops, test doubles inside tests, documented example config.' },
+      { key: 'workarounds', prompt: 'Workarounds & excuse comments. (1) Workarounds that dodge the problem instead of solving it: suppressed errors or lint/type checks, sleeps/retries hiding a race, special cases for one input, disabled validation, loosened or skipped tests, monkeypatches, hardcoded bypasses, duplicated logic to avoid fixing the original. (2) Excuse comments: read EVERY comment the diff adds and flag those that justify a shortfall rather than explain the code ("for now", "good enough", "simplified", "should be fine", "in a real implementation", "out of scope", "pre-existing", "temporary", "hack"), including ones with no such keyword. For each, check whether the excuse is TRUE and name the shortfall it covers. NOT defects: comments explaining a genuine, verifiable external constraint (upstream bug, protocol or platform quirk) that the code handles correctly.' },
+      { key: 'dead-code', prompt: 'Dead code added or orphaned by this diff: functions/classes/imports/variables/parameters/config/flags nothing uses, unreachable branches, conditions that are always true/false, commented-out code, old implementations left beside their replacement, results computed and discarded, helpers whose last caller this diff removed. Before reporting, search the WHOLE repo for the name, including strings, config, templates, entry points, decorators/registries, reflection and re-exports, and say what you searched. Public API of a library is not dead merely because the repo does not call it. Code used only by its own tests IS worth reporting when it is not public API.' },
     ],
     thorough: [
       { key: 'performance', prompt: 'Performance & resources: accidental O(n^2), work inside hot loops, unbounded memory/growth, redundant IO/queries, missing streaming, blocking calls on hot paths — only where the diff plausibly matters at realistic sizes.' },
@@ -88,12 +92,23 @@ const nVerify = thorough ? 2 : 1
 // ---------------------------------------------------------------------------
 // Shared context + schemas
 // ---------------------------------------------------------------------------
+// Some code defects have no failing input to show. Without this, the "reproducible
+// trigger" bar makes verifiers refute every dead-code / excuse-comment finding.
+const EVIDENCE = profile === 'code' ? `
+Unfinished or evasive work IS a defect here, not a style preference, and needs evidence of its own kind instead of a failing input:
+- placeholder/stub: the lines that fake or omit the work, plus the caller, name, doc or stated intent that expects it to be real.
+- workaround: the lines, plus the underlying problem they leave unsolved.
+- excuse comment: the quoted comment, plus the concrete shortfall it covers or why its claim is false. A keyword such as "for now" or TODO alone is not enough.
+- dead code: a repo-wide search showing no static or dynamic use, or the reason a branch cannot be reached.
+An author's comment admitting the shortfall does not excuse it and is NOT grounds for refutation; a true, verifiable external constraint is. The suggested fix must address the shortfall, never just delete or reword the comment.
+` : ''
+
 const CONTEXT = `
 Repo: ${repo}. Review target: ${label}.
 Inspect the change with: \`${diffCmd}\` and then READ the actual files it touches (don't guess — open them, trace callers). Run \`git log\`, targeted tests, builds, or \`grep\` as needed to confirm claims.
 ${extraContext ? `\nProject context from the requester:\n${extraContext}\n` : ''}
 Report ONLY concrete, real defects you can point to at a specific file:line in THIS change. An empty findings list is a valid, good answer when the change is clean on your lens — reporting nothing is strongly preferred over inventing something. Do not report pre-existing issues unrelated to this diff unless the diff makes them newly reachable. Pure style/wording preferences and generic advice ("consider adding more tests") are NOT defects. For each finding give a concrete, reproducible trigger and a minimal suggested fix. Use repo-relative paths in "file".
-`
+${EVIDENCE}`
 
 const FINDINGS_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['findings'],
@@ -105,7 +120,7 @@ const FINDINGS_SCHEMA = {
       file: { type: 'string', description: 'repo-relative path:line, e.g. src/app.py:42' },
       severity: { type: 'string', enum: ['critical', 'important', 'minor'] },
       category: { type: 'string' },
-      explanation: { type: 'string', description: 'why it is a real defect + concrete, reproducible trigger' },
+      explanation: { type: 'string', description: 'why it is a real defect + concrete, reproducible trigger (or the evidence required for its kind)' },
       suggested_fix: { type: 'string' },
     },
   } } },
@@ -205,7 +220,7 @@ phase('Verify')
 const verified = await parallel(deduped.map((g) => () =>
   parallel(Array.from({ length: nVerify }, (_v, i) => () =>
     agent(
-      `${CONTEXT}\n\nYou are an ADVERSARIAL verifier. Reviewer lens(es) ${g.lenses.join(', ')} claim this is a defect:\n\nTITLE: ${g.finding.title}\nFILE: ${g.finding.file}${g.also_reported_as.length ? `\nALSO REPORTED AS: ${g.also_reported_as.join(' | ')}` : ''}\nSEVERITY(claimed): ${g.finding.severity}\nEXPLANATION: ${g.finding.explanation}\nSUGGESTED FIX: ${g.finding.suggested_fix}\n\nYour job is to REFUTE it. ${VERIFIER_LENSES[i % VERIFIER_LENSES.length]} Default to is_real=false unless the code genuinely exhibits the defect with a concrete, reproducible trigger. If real, set final_severity honestly (downgrade hype). Cite the specific lines/commands you checked.`,
+      `${CONTEXT}\n\nYou are an ADVERSARIAL verifier. Reviewer lens(es) ${g.lenses.join(', ')} claim this is a defect:\n\nTITLE: ${g.finding.title}\nFILE: ${g.finding.file}${g.also_reported_as.length ? `\nALSO REPORTED AS: ${g.also_reported_as.join(' | ')}` : ''}\nSEVERITY(claimed): ${g.finding.severity}\nEXPLANATION: ${g.finding.explanation}\nSUGGESTED FIX: ${g.finding.suggested_fix}\n\nYour job is to REFUTE it. ${VERIFIER_LENSES[i % VERIFIER_LENSES.length]} Default to is_real=false unless the code genuinely exhibits the defect with a concrete, reproducible trigger${EVIDENCE ? ' or, for unfinished/evasive work, the evidence listed above, which you must check yourself' : ''}. If real, set final_severity honestly (downgrade hype). Cite the specific lines/commands you checked.`,
       { label: `verify:${g.finding.file.split('/').pop()}`, phase: 'Verify', schema: VERDICT_SCHEMA },
     ),
   )).then((verdicts) => ({ ...g, verdicts: verdicts.filter(Boolean) })),

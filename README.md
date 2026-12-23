@@ -2,13 +2,13 @@
 
 `/adversarial-workflow` — adversarial multi-agent code review for [Claude Code](https://code.claude.com).
 
-Independent reviewers each inspect the diff through a different lens (correctness, error handling, API compatibility, tests, security, subtle semantics). Their findings are deduplicated, then a refutation-biased verifier tries to **disprove** each one against the real code. Only findings that survive are reported, with the lenses that corroborated them and the verifier's reasoning.
+Independent reviewers each inspect the diff through a different lens (correctness, error handling, API compatibility, tests, security, subtle semantics, wrong implementations, placeholders, workarounds and excuse comments, dead code). Their findings are deduplicated, then a refutation-biased verifier tries to **disprove** each one against the real code. Only findings that survive are reported, with the lenses that corroborated them and the verifier's reasoning.
 
 ```
-diff ──► review:<lens> ×6 ──► dedup ──► verify:<finding> ×N ──► confirmed / refuted
+diff ──► review:<lens> ×10 ──► dedup ──► verify:<finding> ×N ──► confirmed / refuted
 ```
 
-A run spawns one subagent per lens plus one per distinct finding. Reference runs on the bundled fixture used 14 to 17 agents, 400k to 550k tokens and about 2.5 minutes; `--thorough` costs more. Because of that cost it is an explicit opt-in: Claude runs it when you type `/adversarial-workflow` or ask for an adversarial review, and never for routine review requests.
+A run spawns one subagent per lens plus one per distinct finding. Reference runs with the earlier 6-lens `code` profile used 14 to 17 agents, 400k to 550k tokens and about 2.5 minutes. The profile now has 10 lenses, so expect more; `--thorough` costs more again. Because of that cost it is an explicit opt-in: Claude runs it when you type `/adversarial-workflow` or ask for an adversarial review, and never for routine review requests.
 
 ## Install
 
@@ -79,9 +79,20 @@ or turn auto-update on once: `/plugin`, **Marketplaces** tab, select `adversaria
 
 You get confirmed findings grouped by severity, each with `file:line`, what triggers it, a suggested fix and the lenses that reported it. Refuted findings are listed with the verifier's reason, so you can overrule one. Claude then offers to fix. It never pushes, merges, or comments on the PR.
 
+Four of the `code` lenses look for work that is unfinished or evasive rather than broken:
+
+| Lens | Finds |
+|---|---|
+| `wrong-implementation` | code that runs but does not do what the PR, docstring or name says |
+| `placeholders` | stubs, hardcoded or fake results, functions that report success without doing the work |
+| `workarounds` | fixes that dodge the problem, and excuse comments ("for now", "good enough") that cover a shortfall |
+| `dead-code` | unused, unreachable, commented-out or orphaned code |
+
+These are judged on their own evidence (a repo-wide usage search, the shortfall behind a comment), since they often have no failing input. A `TODO` or "for now" alone is not reported, and neither is a comment explaining a real external constraint.
+
 | Profile | Auto-selected when | Lenses |
 |---|---|---|
-| `code` | source changes | correctness, error-handling, api-compat, tests, security, semantic-subtle (+ performance, packaging-config, docs-accuracy with `--thorough`) |
+| `code` | source changes | correctness, error-handling, api-compat, tests, security, semantic-subtle, wrong-implementation, placeholders, workarounds, dead-code (+ performance, packaging-config, docs-accuracy with `--thorough`) |
 | `docs` | only docs/notebooks changed | prose-vs-code, reader-runnability, link-integrity, consistency-regression (+ docs-build, file-format) |
 | `deps` | only lockfiles/manifests changed | diff-scope, lock-integrity, supply-chain, manifest-consistency (+ test-impact, ci-coverage) |
 

@@ -1,6 +1,6 @@
 ---
 name: adversarial-workflow
-description: Use when the user explicitly asks for an adversarial, multi-agent, exhaustive, or "really thorough" review of a PR, branch, diff, commit range, or path — or runs /adversarial-workflow. Expensive (many subagents); not for routine "review this" requests.
+description: Use when the user explicitly asks for an adversarial, multi-agent, exhaustive, or "really thorough" review of a PR, branch, diff, commit range, or path — or runs /adversarial-workflow. Covers bugs, wrong implementations, placeholders, workarounds, excuse comments and dead code. Expensive (many subagents); not for routine "review this" requests.
 argument-hint: "[PR number | branch | A..B | path | empty = current branch vs default] [--thorough] [--profile code|docs|deps]"
 compatibility: Claude Code >= 2.1.154 with the Workflow tool enabled; git; gh for PR targets
 allowed-tools:
@@ -19,7 +19,7 @@ allowed-tools:
 
 You are running the **adversarial review** workflow. Requested target: `$ARGUMENTS`
 
-Many independent reviewers (one per *lens*) hunt for real defects in a diff; their findings are deduplicated; then a refutation-biased skeptic tries to **disprove** each one by reading the real code. Only findings that survive are reported. Cost: one subagent per lens plus one per distinct finding (two with `--thorough`); reference runs on the test fixture used 14–17 agents, 400k–550k tokens and ~2.5 minutes.
+Many independent reviewers (one per *lens*) hunt for real defects in a diff; their findings are deduplicated; then a refutation-biased skeptic tries to **disprove** each one by reading the real code. Only findings that survive are reported. Cost: one subagent per lens plus one per distinct finding (two with `--thorough`). A `code` run has 10 lenses (13 with `--thorough`). Reference runs with the earlier 6-lens set used 14–17 agents, 400k–550k tokens and ~2.5 minutes; expect more now.
 
 ## Step 0 — Confirm this is an explicit opt-in
 
@@ -40,7 +40,7 @@ Parse `$ARGUMENTS`: the first token is the target; `--thorough` (or words like d
 - `repo = $(git rev-parse --show-toplevel)` (absolute). Resolve refs to full SHAs where possible.
 - Stop with a clear message if the diff is empty (`git diff --stat base...head`).
 - **Pick the profile** from `git diff --stat` unless forced: `docs` if every changed file is documentation (`.md`, `.rst`, `.ipynb`, `docs/`…); `deps` if every changed file is a lockfile/manifest (`uv.lock`, `package-lock.json`, `poetry.lock`, `Cargo.lock`, `go.sum`, `pyproject.toml`/`package.json` version-only bumps); otherwise `code`.
-- **Gather a short `context` blurb** (≤ 10 lines) the reviewers will get verbatim: PR title/body (`gh pr view N --json title,body`), how to run the tests/build for this repo (look at `Makefile`, `pyproject.toml`, `package.json`, CI config — only commands you actually verified exist), and anything in CLAUDE.md that matters for review. Don't pad it.
+- **Gather a short `context` blurb** (≤ 10 lines) the reviewers will get verbatim: what the change is meant to do (the `wrong-implementation` lens depends on it): PR title/body (`gh pr view N --json title,body`), or commit messages (`git log --format=%B base..head`) and the user's stated requirements when there is no PR; how to run the tests/build for this repo (look at `Makefile`, `pyproject.toml`, `package.json`, CI config — only commands you actually verified exist), and anything in CLAUDE.md that matters for review. Don't pad it.
 - Large diffs (> ~1500 changed lines): prefer scoping with `paths: [...]` and running the workflow per area rather than one giant run; tell the user you did so.
 
 State the resolved scope in ONE line, e.g. `Reviewing: PR #57 — base abc1234 → head def5678 (profile=code)`.
@@ -84,6 +84,7 @@ The workflow returns `{ target, profile, lenses, raw_findings, distinct_findings
 Present **confirmed** findings grouped by severity (critical → important → minor). For each: `file:line`, one-line explanation, the suggested fix, and which lenses reported it (`reported_by` — multiple lenses = independent corroboration; `also_reported_as` lists merged duplicate titles). If two confirmed entries are obviously the same defect, merge them in your report. Then one line of stats: `N raw → M distinct → K confirmed; R refuted`. List refuted findings briefly (title + the verifier's one-line reason) so the user can overrule a refutation. If `unverified` is non-empty, say so and offer to re-run with a higher `maxVerify`. If nothing was confirmed, say the change looks clean **for these lenses** — not "bug-free".
 
 Then:
+- When fixing placeholders, workarounds or excuse comments, fix what they cover. Deleting or rewording the comment is not a fix. If the real fix is too large or needs a decision, say so and leave it reported as open. Before deleting dead code, repeat the usage search.
 - If the user already asked to fix, fix each confirmed finding (respect project conventions), run the relevant tests, and summarize.
 - Otherwise ask: fix all, fix a subset, or just report.
 

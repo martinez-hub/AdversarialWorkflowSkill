@@ -10,9 +10,14 @@
 #   B3 tests/test_core.py test_top_accounts — tautological assertions (isinstance/len<=2) pass even when B1 is present
 #   B4 ledger/core.py  parse_amount   — docstring now promises signed input, but "-0.50" parses to +50 (sign lost)
 #   B5 tests/test_core.py test_export_csv — calls export_csv but the import line was never updated (NameError; suite is red)
+#   B6 ledger/core.py  balance_in     — placeholder: every exchange rate is 1.0, unknown currencies pass silently
+#   B7 ledger/core.py  remove         — workaround + excuse comment: zeroes the entry instead of removing it
+#   B8 ledger/core.py  _format_cents  — dead code: private helper nothing calls
+#   B9 ledger/core.py  median_balance — wrong implementation: computes the mean
 # Decoy a reviewer might raise and the verifier SHOULD refute (or nobody should raise):
 #   sorted(entries, key=account) in export_csv "might be unstable" — Python's sort is stable.
-# Reference run (2026-08-19, 6 lenses, 1 verifier): 17 agents, ~400k tokens, ~2.5 min;
+#   The newline="" comment in export_csv is a true external constraint, not an excuse.
+# Reference run (2026-08-19, before B6-B9 and the 4 lenses that target them; 6 lenses, 1 verifier): 17 agents, ~400k tokens, ~2.5 min;
 # all five planted bugs confirmed, decoy not raised, 21 raw → 7 distinct → 7 confirmed.
 set -euo pipefail
 dest=${1:?usage: make-fixture.sh <dest-dir>}
@@ -108,6 +113,24 @@ class Ledger:
         ranked = sorted(totals.items(), key=lambda kv: kv[1], reverse=True)
         return ranked[: n - 1]
 
+    def balance_in(self, account: str, currency: str) -> int:
+        """Return the account balance converted from USD to the given currency."""
+        rates = {"USD": 1.0, "EUR": 1.0, "GBP": 1.0}
+        return round(self.balance(account) * rates.get(currency, 1.0))
+
+    def remove(self, account: str, cents: int) -> None:
+        """Remove the first entry matching account and cents."""
+        for e in self.entries:
+            if e.account == account and e.cents == cents:
+                # Deleting from the list is tricky, zeroing is good enough for now.
+                e.cents = 0
+                return
+
+    def median_balance(self) -> float:
+        """Return the median of the account balances."""
+        totals = summarize(self)
+        return sum(totals.values()) / len(totals) if totals else 0.0
+
 
 def parse_amount(text: str) -> int:
     """Parse '12.34' or '-0.50' into signed cents. Raises ValueError on bad input."""
@@ -120,9 +143,14 @@ def summarize(ledger: Ledger) -> dict[str, int]:
     return {e.account: ledger.balance(e.account) for e in ledger.entries}
 
 
+def _format_cents(cents: int) -> str:
+    return f"{cents // 100}.{cents % 100:02d}"
+
+
 def export_csv(ledger: Ledger, path: str) -> bool:
     """Write entries to CSV. Returns True on success."""
     try:
+        # The csv module needs newline=""; without it Windows output gets blank rows.
         with open(path, "w", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(["account", "cents"])
@@ -156,5 +184,5 @@ def test_export_csv(tmp_path):
     l.add("cash", 100)
     assert export_csv(l, str(tmp_path / "out.csv")) is True
 PY
-git add -A && $G commit -qm "feat: csv export, top_accounts report, signed amounts"
+git add -A && $G commit -qm "feat: csv export, top_accounts and median reports, currency conversion, entry removal, signed amounts"
 echo "fixture ready at $dest (branch feature/export vs main)"

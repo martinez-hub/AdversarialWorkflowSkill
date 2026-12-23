@@ -66,7 +66,8 @@ const mockAgent = async (prompt, opts) => {
 const { result, logs } = await run({ repo: REPO, base: 'abc', head: 'def', label: 'fixture', context: 'run tests with pytest' }, mockAgent)
 
 assert.equal(result.profile, 'code')
-assert.equal(result.lenses.length, 6)
+assert.equal(result.lenses.length, 10)
+for (const k of ['wrong-implementation', 'placeholders', 'workarounds', 'dead-code']) assert.ok(result.lenses.includes(k), `standard code lens ${k}`)
 assert.equal(result.raw_findings, 5, 'five raw findings across lenses')
 assert.equal(result.distinct_findings, 3, 'dedup to 3 distinct (same path:line merged, abs path normalized)')
 assert.equal(calls.filter((l) => l.startsWith('verify:')).length, 3, 'one verifier per DISTINCT finding, not per raw finding')
@@ -93,11 +94,11 @@ const thoroughAgent = async (prompt, opts) => {
     : { is_real: false, confidence: 'high', final_severity: 'none', reasoning: 'pre-existing, not in this diff' }
 }
 const t = await run({ repo: REPO, base: 'abc', head: 'def', thorough: true, profile: 'code' }, thoroughAgent)
-assert.equal(t.result.lenses.length, 9, 'thorough adds 3 lenses')
+assert.equal(t.result.lenses.length, 13, 'thorough adds 3 lenses')
 assert.equal(verifyCount, 2, 'two verifiers per finding when thorough')
 assert.equal(t.result.confirmed_count, 0, 'a single refutation kills the finding')
 assert.equal(t.result.refuted.length, 1)
-console.log('ok  thorough mode (9 lenses, 2 verifiers, unanimity)')
+console.log('ok  thorough mode (13 lenses, 2 verifiers, unanimity)')
 
 // --- Scenario 4: profiles, custom lenses, paths, worktree, maxVerify ---------
 const seen = []
@@ -121,6 +122,14 @@ assert.deepEqual(dep.result.lenses, ['diff-scope', 'lock-integrity', 'supply-cha
 assert.equal(dep.result.confirmed_count, 0)
 console.log('ok  profiles / custom lenses / paths / worktree / maxVerify')
 
+// --- Evidence rules reach reviewers AND verifiers, in the code profile only ---
+const EVIDENCE_RULE = 'NOT grounds for refutation'
+const ev = await run({ repo: REPO, base: 'a', head: 'b' }, probeAgent)
+assert.ok(ev.prompts.some((p) => p.includes('ADVERSARIAL verifier')), 'verifiers ran')
+assert.ok(ev.prompts.every((p) => p.includes(EVIDENCE_RULE)), 'every code-profile prompt carries the evidence rules')
+assert.ok(ev.prompts.filter((p) => p.includes('ADVERSARIAL verifier')).every((p) => p.includes('evidence listed above')), 'verifier bar accepts that evidence')
+assert.ok(d.prompts.every((p) => !p.includes(EVIDENCE_RULE) && !p.includes('evidence listed above')), 'docs profile unchanged')
+console.log('ok  evidence rules for unfinished/evasive work')
 
 // --- Scenario 5: real titles from a live run must dedup to the true defects ---
 // The 11 "distinct" findings below came from a real run on the fixture repo with
