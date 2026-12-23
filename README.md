@@ -72,7 +72,7 @@ or turn auto-update on once: `/plugin`, **Marketplaces** tab, select `adversaria
 /adversarial-workflow 57                 # GitHub PR #57 (fork PRs work)
 /adversarial-workflow feat/export        # branch vs default branch
 /adversarial-workflow abc123..def456     # commit range
-/adversarial-workflow src/api/           # uncommitted changes under a path
+/adversarial-workflow src/api/           # uncommitted changes under a path, new files included
 /adversarial-workflow 57 --thorough      # more lenses, 2 verifiers per finding (unanimity)
 /adversarial-workflow 57 --profile docs  # force a profile (auto-detected otherwise)
 /adversarial-workflow 57 --model sonnet  # model for every agent (default: your session's model)
@@ -103,11 +103,11 @@ You can also ask, in plain words, to restrict the review to sub-paths, give the 
 
 ### Running the code under review
 
-To prove a bug, agents run the changed code in a private temporary copy that is deleted afterwards, so your checkout and git state are left alone. That only happens for code Claude can tell is trusted: PRs from the same repository, or commits made in your local clone (author names and emails are not trusted, since anyone can set them). It is off for fork PRs, bot PRs, dependency updates and anything of unclear origin; those findings rest on reading only, unless you ask for the code to be run. This is an instruction to the agents, not a sandbox: use an isolated environment for code you do not trust.
+To prove a bug, agents run the changed code in a private temporary copy that is deleted afterwards, so your checkout and git state are left alone. That only happens for code Claude can tell is trusted: PRs from the same repository, or branches where everything beyond the default branch was committed in your local clone (author names and emails are not trusted, since anyone can set them). It is off for fork PRs, bot PRs, dependency updates and anything of unclear origin, including amended, rebased or cherry-picked commits without a PR; those findings rest on reading only, unless you ask for the code to be run. This is an instruction to the agents, not a sandbox: use an isolated environment for code you do not trust.
 
 ### Limits
 
-- Reviews of uncommitted changes use `git diff`, which skips new files until you `git add` them.
+- Files ignored by git are not reviewed.
 - A clean result means these lenses found nothing, not that the code is bug-free.
 
 ## Layout
@@ -117,6 +117,7 @@ To prove a bug, agents run the changed code in a private temporary copy that is 
 - `skills/adversarial-workflow/adversarial-review.js` — the workflow script.
 - `tests/run-mock.mjs` — offline tests of the script logic (`node tests/run-mock.mjs`).
 - `tests/prompts.snapshot.txt` — the exact prompts and schemas per mode; after an intended change run `node tests/run-mock.mjs --update` and review the diff.
+- `tests/mutate.mjs` — breaks key lines of the script on purpose and fails if the tests do not notice.
 - `tests/make-fixture.sh` — throwaway repo with planted bugs for an end-to-end check.
 
 See [CHANGELOG.md](CHANGELOG.md) for design notes and changes from the original command.

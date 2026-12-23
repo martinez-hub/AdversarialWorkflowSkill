@@ -6,6 +6,9 @@
 //   node tests/run-mock.mjs            run
 //   node tests/run-mock.mjs --update   also rewrite tests/prompts.snapshot.txt
 import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -86,6 +89,7 @@ const top = result.confirmed.find((c) => c.file === 'ledger/core.py:27')
 assert.deepEqual(top.reported_by.sort(), ['correctness', 'semantic-subtle', 'tests'], 'merged lenses recorded')
 assert.match(top.explanation, /longer explanation wins/, 'most severe/detailed representative kept')
 assert.equal(top.severity, 'important', 'verifier severity (not reviewer hype) wins')
+assert.ok(logs.some((l) => /WARNING.*api-compat.*NOT reviewed/.test(l)), 'failed lens logged')
 assert.ok(logs.some((l) => /5 raw findings → 3 distinct/.test(l)), 'dedup logged')
 console.log('ok  dedup + refutation verify')
 
@@ -118,8 +122,10 @@ const probeAgent = async (prompt, opts) => {
 const d = await run({ repo: REPO, base: 'HEAD', head: 'WORKTREE', profile: 'docs', paths: ['docs/', "it's.md"], maxVerify: 2 }, probeAgent)
 assert.equal(d.result.lenses.length, 4)
 assert.ok(d.result.lenses.includes('link-integrity'))
-assert.match(seen[0].prompt, /git -C '\/tmp\/fixture' diff HEAD -- 'docs\/' 'it'\\''s\.md'/, 'worktree diff with quoted paths')
+assert.match(seen[0].prompt, /git -C '\/tmp\/fixture' diff 'HEAD' -- 'docs\/' 'it'\\''s\.md'/, 'worktree diff with quoted paths')
 assert.equal(d.result.confirmed_count, 2, 'maxVerify caps verification')
+assert.deepEqual([d.result.unverified[0].severity, d.result.unverified[0].category, d.result.unverified[0].unverified_reason], ['minor', 'c', 'over the maxVerify cap'])
+assert.ok(d.prompts.every((p) => p.includes(`ls-files --others --exclude-standard -- 'docs/'`)), 'new files are reviewed too')
 assert.equal(d.result.unverified.length, 1, 'overflow returned as unverified, not dropped silently')
 assert.ok(d.logs.some((l) => /WARNING/.test(l)), 'cap is logged')
 
@@ -186,15 +192,71 @@ for (const [t1, t2] of [['balance_in crashes on unknown currency', 'balance_in h
 console.log('ok  merged claims judged separately')
 
 // --- Model choice and failed agents ------------------------------------------
-const md = await run({ repo: REPO, base: 'a', head: 'b', model: 'sonnet' }, probeAgent)
+const md = await run({ repo: REPO, base: 'a', head: 'b', model: ' sonnet ' }, probeAgent)
+assert.equal(md.result.model, 'sonnet')
+assert.equal(ev.result.model, 'inherited from session')
 assert.ok(md.opts.some((o) => o.label.startsWith('verify:')) && md.opts.every((o) => o.model === 'sonnet'), 'model reaches reviewers and verifiers')
 assert.ok(ev.opts.every((o) => !('model' in o)), 'no model: agents inherit the session model')
 for (const bad of ['', ' ', 5, null]) await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', model: bad }, probeAgent), /model must be a non-empty string/)
 await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', model: 'typo' }, async () => null), /every reviewer failed.*typo/, 'a bad model is an error, not a clean review')
 const dead = await run({ repo: REPO, base: 'a', head: 'b' }, async (p, o) => o.label.startsWith('review:') ? probeAgent(p, o) : null)
 assert.equal(dead.result.refuted.length + dead.result.confirmed_count, 0)
+assert.ok(dead.result.unverified.every((f) => f.unverified_reason === 'a verifier returned no verdict' && f.severity === 'minor'))
 assert.ok(dead.result.unverified.length > 0, 'a dead verifier leaves findings unverified, not refuted')
+await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', model: 'sonnet', lenses: [{ key: 'x' }] }, probeAgent), /no valid entry/, 'bad lenses are not blamed on the model')
 console.log('ok  model choice / failed agents')
+
+// --- Combining verdicts -------------------------------------------------------
+const V = { is_real: true, confidence: 'high', final_severity: 'minor', proof: 'static', proof_command: '', reasoning: 'r' }
+const F = { title: 'parse_config crash', file: 'a.py:10', severity: 'minor', category: 'c', explanation: 'E1', suggested_fix: 'F1' }
+const judge = (found, verdicts, args = {}) => {
+  let v = 0
+  return run({ repo: REPO, base: 'a', head: 'b', ...args }, async (p, o) => o.label.startsWith('review:') ? { findings: found[o.label.slice(7)] || [] } : verdicts[v++])
+}
+// Unanimity: one of two verifiers dying is neither a pass nor a refutation.
+const half = (await judge({ tests: [F] }, [V, null], { thorough: true })).result
+assert.deepEqual([half.confirmed_count, half.refuted.length, half.unverified.length], [0, 0, 1])
+const none = (await judge({ tests: [F] }, [{ ...V, final_severity: 'none' }])).result
+assert.deepEqual([none.confirmed_count, none.refuted.length], [0, 1], 'severity none is a refutation')
+// Two upheld claims: the most severe is shown, each keeps its own verdict, lens and fix.
+const G = { ...F, file: 'a.py:14', title: 'parse_config crash injection', explanation: 'E2', suggested_fix: 'F2' }
+const pair = { correctness: [F], security: [G] }
+const both = (await judge(pair, [{ verdicts: [{ ...V, claim: 1, proof: 'executed', proof_command: 'cmd1' }, { ...V, claim: 2, final_severity: 'important', reasoning: 'r2' }] }])).result
+assert.deepEqual(both.confirmed, [{
+  severity: 'important', confidence: 'high', title: G.title, file: G.file, reported_by: ['security', 'correctness'], category: 'c', explanation: 'E2', suggested_fix: 'F2', proof: 'static', proof_command: '', verifier_reasoning: 'r2',
+  also_reported_as: [{ severity: 'minor', confidence: 'high', title: F.title, file: F.file, reported_by: ['correctness'], category: 'c', explanation: 'E1', suggested_fix: 'F1', proof: 'executed', proof_command: 'cmd1', verifier_reasoning: 'r' }],
+}])
+const missing = (await judge(pair, [{ verdicts: [{ ...V, claim: 1 }] }])).result
+assert.deepEqual([missing.confirmed_count, missing.unverified.map((f) => f.file)], [1, ['a.py:14']], 'a skipped claim is unverified')
+const capped = (await judge({ ...pair, tests: [{ ...F, file: 'z.py:1', severity: 'critical' }] }, [V], { maxVerify: 1 })).result
+assert.deepEqual(capped.unverified.map((f) => [f.file, f.also_reported_as.map((x) => x.file)]), [['a.py:10', ['a.py:14']]], 'the cap keeps merged claims')
+// The same report from two lenses is one claim with both lenses, at the higher severity.
+const twin = await judge({ correctness: [F], 'semantic-subtle': [{ ...F, severity: 'critical' }] }, [V])
+assert.deepEqual(twin.result.confirmed.map((f) => [f.reported_by, f.also_reported_as]), [[['correctness', 'semantic-subtle'], []]])
+assert.ok(verifiers(twin)[0].includes('SEVERITY(claimed): critical') && !verifiers(twin)[0].includes('CLAIM 2'))
+console.log('ok  combining verdicts')
+
+// --- The generated shell commands really work, and fail safely ----------------
+const tmp = mkdtempSync(join(tmpdir(), 'adv-'))
+try {
+  const r = join(tmp, "o'brien")
+  const sh = (cmd, cwd = r) => execFileSync('bash', ['-c', cmd], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  mkdirSync(r)
+  sh('git init -q -b main . && echo one > a && git add a && git -c user.name=n -c user.email=e@x commit -qm x && echo two > a && echo new > untracked')
+  const cmds = async (head) => {
+    const p = (await run({ repo: r, base: 'main', head, execute: true }, async () => ({ findings: [] }))).prompts[0]
+    return { copy: p.match(/^`(\( r=.*\))`$/m)[1], show: p.match(/`(git -C [^`]* show [^`]*)`/)?.[1], fresh: p.match(/`(git -C [^`]* ls-files [^`]*)`/)?.[1] }
+  }
+  const at = await cmds('main'), wt2 = await cmds('WORKTREE'), bad = await cmds('no-such-ref')
+  const job = (c, mine) => c.replace('<your commands>', () => mine)
+  assert.equal(sh(at.show.replace('<path>', 'a')), 'one\n')
+  assert.equal(sh(wt2.fresh), 'untracked\n')
+  assert.match(sh(job(at.copy, 'cat a; ls; touch LEAK; git add -A')), /^one\na\n$/, 'copy of the commit')
+  assert.match(sh(job(wt2.copy, 'cat a; ls; touch LEAK; git add -A')), /^two\na\nuntracked\n$/, 'copy of the working tree')
+  assert.throws(() => sh(job(bad.copy, 'true; touch LEAK')), 'failed setup fails the call')
+  assert.equal(sh('git status --short'), ' M a\n?? untracked\n', 'the repo is untouched, even when setup fails')
+} finally { rmSync(tmp, { recursive: true, force: true }) }
+console.log('ok  generated shell commands')
 
 // --- Prompts and schemas, verbatim: nothing can be dropped unnoticed ----------
 const snapPath = join(here, 'prompts.snapshot.txt')
