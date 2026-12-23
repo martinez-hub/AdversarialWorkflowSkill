@@ -2,7 +2,7 @@
 
 `/adversarial-workflow` — adversarial multi-agent code review for [Claude Code](https://code.claude.com).
 
-Independent reviewers each inspect the diff through a different lens (correctness, error handling, API compatibility, tests, security, subtle semantics, wrong implementations, placeholders, workarounds and excuse comments, dead code). Their findings are deduplicated, then a refutation-biased verifier tries to **disprove** each one against the real code. Only findings that survive are reported, with the lenses that corroborated them and the verifier's reasoning.
+Independent reviewers each inspect the diff through a different lens (correctness, error handling, API compatibility, tests, security, subtle semantics, wrong implementations, placeholders, workarounds and excuse comments, dead code). Their findings are deduplicated, then a refutation-biased verifier tries to **disprove** each one against the real code, running it where possible. Only findings that survive are reported, with the lenses that corroborated them and the verifier's reasoning.
 
 ```
 diff ──► review:<lens> ×10 ──► dedup ──► verify:<finding> ×N ──► confirmed / refuted
@@ -77,7 +77,7 @@ or turn auto-update on once: `/plugin`, **Marketplaces** tab, select `adversaria
 /adversarial-workflow 57 --profile docs  # force a profile (auto-detected otherwise)
 ```
 
-You get confirmed findings grouped by severity, each with `file:line`, what triggers it, a suggested fix and the lenses that reported it. Refuted findings are listed with the verifier's reason, so you can overrule one. Claude then offers to fix. It never pushes, merges, or comments on the PR.
+You get confirmed findings grouped by severity, each with `file:line`, what triggers it, a suggested fix, the lenses that reported it, and whether the verifier reproduced it by running the code or confirmed it by reading only. When a kind of defect recurs, the report also suggests a type, lint rule or CI check to prevent it. Refuted findings are listed with the verifier's reason, so you can overrule one. Claude then offers to fix. It never pushes, merges, or comments on the PR.
 
 Four of the `code` lenses look for work that is unfinished or evasive rather than broken:
 
@@ -85,8 +85,8 @@ Four of the `code` lenses look for work that is unfinished or evasive rather tha
 |---|---|
 | `wrong-implementation` | code that runs but does not do what the PR, docstring or name says |
 | `placeholders` | stubs, hardcoded or fake results, functions that report success without doing the work |
-| `workarounds` | fixes that dodge the problem, and excuse comments ("for now", "good enough") that cover a shortfall |
-| `dead-code` | unused, unreachable, commented-out or orphaned code |
+| `workarounds` | fixes that dodge the problem, guards that hide a bug, copied hacks, and excuse comments ("for now", "good enough") that cover a shortfall |
+| `dead-code` | speculative, unused, unreachable, commented-out or orphaned code |
 
 These are judged on their own evidence (a repo-wide usage search, the shortfall behind a comment), since they often have no failing input. A `TODO` or "for now" alone is not reported, and neither is a comment explaining a real external constraint.
 
@@ -96,7 +96,7 @@ These are judged on their own evidence (a repo-wide usage search, the shortfall 
 | `docs` | only docs/notebooks changed | prose-vs-code, reader-runnability, link-integrity, consistency-regression (+ docs-build, file-format) |
 | `deps` | only lockfiles/manifests changed | diff-scope, lock-integrity, supply-chain, manifest-consistency (+ test-impact, ci-coverage) |
 
-You can also ask, in plain words, to restrict the review to sub-paths, give the reviewers extra context (test command, PR intent), supply custom lenses, or raise the verification cap (`maxVerify`, default 40). Findings over the cap are reported as unverified, never dropped.
+You can also ask, in plain words, to restrict the review to sub-paths, give the reviewers extra context (test command, PR intent), supply custom lenses, or raise the verification cap (`maxVerify`, default 40). Verifiers execute code from the change; for fork PRs this is off unless you ask for it (`execute`). Findings over the cap are reported as unverified, never dropped.
 
 ## Layout
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — 2026-12-23
+
+Ideas adapted from Lauren Tan's (@poteto) pstack skills; no new lenses.
+
+- Verifiers must run behavioral claims, against a snapshot of the reviewed revision, instead of confirming by reading alone. Confirmed findings carry `proof` (`executed` or `static`) and `proof_command`. Verification costs more as a result.
+- New `execute` argument. `false` forbids running code from the change; the skill sets it for fork PRs unless the user says otherwise.
+- `workarounds` asks whether the state a guard handles is legitimate, and also covers clamped values, discarded state, zero-delay timers, copied hacks and sibling occurrences. `dead-code` covers speculative guards.
+- The report suggests a type, lint rule or CI check when a class of defect recurs.
+
 ## 1.1.0 — 2026-12-23
 
 - Four new standard lenses in the `code` profile: `wrong-implementation`, `placeholders`, `workarounds` (including excuse comments) and `dead-code`. The profile goes from 6 to 10 lenses (13 with `--thorough`), so runs cost more; the published cost figures predate this.

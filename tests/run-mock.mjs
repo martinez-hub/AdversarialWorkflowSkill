@@ -131,6 +131,23 @@ assert.ok(ev.prompts.filter((p) => p.includes('ADVERSARIAL verifier')).every((p)
 assert.ok(d.prompts.every((p) => !p.includes(EVIDENCE_RULE) && !p.includes('evidence listed above')), 'docs profile unchanged')
 console.log('ok  evidence rules for unfinished/evasive work')
 
+// --- Proof by execution: snapshot of the head, opt-out, and result fields -----
+const verifiers = (r) => r.prompts.filter((p) => p.includes('ADVERSARIAL verifier'))
+assert.ok(verifiers(ev).every((p) => p.includes(`git -C '${REPO}' archive b | tar`)), 'verifiers run a snapshot of the head')
+assert.ok(verifiers(d).every((p) => !p.includes(' archive ') && p.includes('is the working tree')), 'worktree reviews run in place')
+const noRun = await run({ repo: REPO, base: 'a', head: 'b', execute: false }, probeAgent)
+assert.ok(noRun.prompts.every((p) => p.includes('do NOT execute anything') && !p.includes('RUN it') && !p.includes('targeted tests')), 'execute:false forbids running in every prompt')
+assert.ok(ev.result.confirmed.every((f) => f.proof === 'static'), 'missing proof is never reported as executed')
+let n = 0
+const proof = await run({ repo: REPO, base: 'a', head: 'b', thorough: true, lenses: [{ key: 'only', prompt: 'p' }] }, async (p, o) => o.label.startsWith('review:')
+  ? { findings: [{ title: 'bug', file: 'a.py:1', severity: 'minor', category: 'c', explanation: 'e', suggested_fix: 'f' }] }
+  : n++ ? { is_real: true, confidence: 'high', final_severity: 'minor', proof: 'executed', proof_command: 'python r.py -> 50', reasoning: 'r' }
+    : { is_real: true, confidence: 'high', final_severity: 'important', proof: 'static', proof_command: '', reasoning: 'r' })
+assert.equal(proof.result.confirmed[0].severity, 'important')
+assert.equal(proof.result.confirmed[0].proof, 'executed', 'a run by either verifier counts')
+assert.equal(proof.result.confirmed[0].proof_command, 'python r.py -> 50')
+console.log('ok  proof by execution / execute:false')
+
 // --- Scenario 5: real titles from a live run must dedup to the true defects ---
 // The 11 "distinct" findings below came from a real run on the fixture repo with
 // exact-line dedup. They are really 7 defects (NameError reported at :1 and :30,

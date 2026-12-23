@@ -19,7 +19,7 @@ allowed-tools:
 
 You are running the **adversarial review** workflow. Requested target: `$ARGUMENTS`
 
-Many independent reviewers (one per *lens*) hunt for real defects in a diff; their findings are deduplicated; then a refutation-biased skeptic tries to **disprove** each one by reading the real code. Only findings that survive are reported. Cost: one subagent per lens plus one per distinct finding (two with `--thorough`). A `code` run has 10 lenses (13 with `--thorough`). Reference runs with the earlier 6-lens set used 14–17 agents, 400k–550k tokens and ~2.5 minutes; expect more now.
+Many independent reviewers (one per *lens*) hunt for real defects in a diff; their findings are deduplicated; then a refutation-biased skeptic tries to **disprove** each one by running the code where possible, and by reading it otherwise. Only findings that survive are reported. Cost: one subagent per lens plus one per distinct finding (two with `--thorough`). A `code` run has 10 lenses (13 with `--thorough`). Reference runs with the earlier 6-lens set used 14–17 agents, 400k–550k tokens and ~2.5 minutes; expect more now.
 
 ## Step 0 — Confirm this is an explicit opt-in
 
@@ -41,6 +41,7 @@ Parse `$ARGUMENTS`: the first token is the target; `--thorough` (or words like d
 - Stop with a clear message if the diff is empty (`git diff --stat base...head`).
 - **Pick the profile** from `git diff --stat` unless forced: `docs` if every changed file is documentation (`.md`, `.rst`, `.ipynb`, `docs/`…); `deps` if every changed file is a lockfile/manifest (`uv.lock`, `package-lock.json`, `poetry.lock`, `Cargo.lock`, `go.sum`, `pyproject.toml`/`package.json` version-only bumps); otherwise `code`.
 - **Gather a short `context` blurb** (≤ 10 lines) the reviewers will get verbatim: what the change is meant to do (the `wrong-implementation` lens depends on it): PR title/body (`gh pr view N --json title,body`), or commit messages (`git log --format=%B base..head`) and the user's stated requirements when there is no PR; how to run the tests/build for this repo (look at `Makefile`, `pyproject.toml`, `package.json`, CI config — only commands you actually verified exist), and anything in CLAUDE.md that matters for review. Don't pad it.
+- **Decide `execute`.** Verifiers run the changed code to prove findings. Pass `execute: false` if the author is untrusted: a fork PR (`gh pr view N --json isCrossRepository --jq .isCrossRepository` is `true`, or you cannot tell) unless the user says to run it. Tell the user that findings will then rest on reading only.
 - Large diffs (> ~1500 changed lines): prefer scoping with `paths: [...]` and running the workflow per area rather than one giant run; tell the user you did so.
 
 State the resolved scope in ONE line, e.g. `Reviewing: PR #57 — base abc1234 → head def5678 (profile=code)`.
@@ -65,6 +66,7 @@ Workflow({
     label: "<human label>",
     profile: "code" | "docs" | "deps",
     thorough: false,
+    execute: true,                        // false = never run code from the change (fork PRs)
     context: "<the blurb from Step 1, or omit>",
     paths: ["optional/subpaths"]          // optional; restricts the diff
   }
@@ -81,7 +83,9 @@ Do not edit the script (or the copy) to hardcode values; if something about the 
 
 The workflow returns `{ target, profile, lenses, raw_findings, distinct_findings, confirmed_count, confirmed[], refuted[], unverified[] }`.
 
-Present **confirmed** findings grouped by severity (critical → important → minor). For each: `file:line`, one-line explanation, the suggested fix, and which lenses reported it (`reported_by` — multiple lenses = independent corroboration; `also_reported_as` lists merged duplicate titles). If two confirmed entries are obviously the same defect, merge them in your report. Then one line of stats: `N raw → M distinct → K confirmed; R refuted`. List refuted findings briefly (title + the verifier's one-line reason) so the user can overrule a refutation. If `unverified` is non-empty, say so and offer to re-run with a higher `maxVerify`. If nothing was confirmed, say the change looks clean **for these lenses** — not "bug-free".
+Present **confirmed** findings grouped by severity (critical → important → minor). For each: `file:line`, one-line explanation, the suggested fix, which lenses reported it (`reported_by` — multiple lenses = independent corroboration; `also_reported_as` lists merged duplicate titles), and the proof: show `proof_command` when `proof` is `executed`; say "by reading only, not reproduced" for a behavioral bug whose `proof` is `static`. If two confirmed entries are obviously the same defect, merge them in your report. Then one line of stats: `N raw → M distinct → K confirmed; R refuted`. List refuted findings briefly (title + the verifier's one-line reason) so the user can overrule a refutation. If `unverified` is non-empty, say so and offer to re-run with a higher `maxVerify`. If nothing was confirmed, say the change looks clean **for these lenses** — not "bug-free".
+
+**Prevent repeats.** If two or more confirmed findings share a class, or one is a hack copied from elsewhere in the repo, add a short "Prevent repeats" section naming the cheapest check that would catch the class: a type or API change first, then a lint rule, then a CI check or test; a written rule only if none can. Name tools the repo already uses where possible. Skip the section when nothing recurs. Propose only; add the check only if the user asks, and then show that it fails on the bad case and passes on a valid one.
 
 Then:
 - When fixing placeholders, workarounds or excuse comments, fix what they cover. Deleting or rewording the comment is not a fix. If the real fix is too large or needs a decision, say so and leave it reported as open. Before deleting dead code, repeat the usage search.
