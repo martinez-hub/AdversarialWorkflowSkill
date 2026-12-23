@@ -3,8 +3,9 @@
 // Runs the workflow script with mocked agent()/parallel()/log()/phase() so the
 // dedup + verification logic can be checked deterministically (no API calls).
 //
-//   node tests/run-mock.mjs
-import { readFileSync } from 'node:fs'
+//   node tests/run-mock.mjs            run
+//   node tests/run-mock.mjs --update   also rewrite tests/prompts.snapshot.txt
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -24,10 +25,16 @@ const run = async (args, agentImpl) => {
     for (const s of stages) v = await s(v, it, i)
     return v
   }))
-  const wrapped = (p, o) => { prompts.push(p); return agentImpl(p, o) }
+  const opts = []
+  // Mocks may return one bare verdict; it then applies to every claim in the prompt.
+  const wrapped = async (p, o) => {
+    prompts.push(p); opts.push(o)
+    const r = await agentImpl(p, o)
+    return r && 'is_real' in r ? { verdicts: [...p.matchAll(/^CLAIM (\d+)$/gm)].map((m) => ({ claim: Number(m[1]), ...r })) } : r
+  }
   const result = await fn(args, (m) => logs.push(m), () => {}, wrapped, parallel, pipeline,
     { total: null, spent: () => 0, remaining: () => Infinity }, async () => null)
-  return { result, logs, prompts }
+  return { result, logs, prompts, opts }
 }
 const seenPrompt = (r, needle) => r.prompts.some((p) => p.includes(needle))
 
@@ -68,6 +75,7 @@ const { result, logs } = await run({ repo: REPO, base: 'abc', head: 'def', label
 assert.equal(result.profile, 'code')
 assert.equal(result.lenses.length, 10)
 for (const k of ['wrong-implementation', 'placeholders', 'workarounds', 'dead-code']) assert.ok(result.lenses.includes(k), `standard code lens ${k}`)
+assert.deepEqual(result.failed_lenses, ['api-compat'], 'a dead reviewer is reported, not counted as clean')
 assert.equal(result.raw_findings, 5, 'five raw findings across lenses')
 assert.equal(result.distinct_findings, 3, 'dedup to 3 distinct (same path:line merged, abs path normalized)')
 assert.equal(calls.filter((l) => l.startsWith('verify:')).length, 3, 'one verifier per DISTINCT finding, not per raw finding')
@@ -134,9 +142,9 @@ console.log('ok  evidence rules for unfinished/evasive work')
 // --- Proof by execution: snapshot of the head, opt-out, and result fields -----
 const wt = await run({ repo: REPO, base: 'HEAD', head: 'WORKTREE', execute: true }, probeAgent)
 const verifiers = (r) => r.prompts.filter((p) => p.includes('ADVERSARIAL verifier'))
-assert.ok(ev.prompts.every((p) => p.includes(`worktree add -q --detach "$d" 'b'`)), 'everyone runs a worktree of the head')
+assert.ok(ev.prompts.every((p) => p.includes(`read-tree 'b'`)), 'everyone runs a copy of the head')
 assert.ok(ev.prompts.every((p) => p.includes(`show 'b:<path>'`)), 'everyone reads the reviewed revision')
-assert.ok(wt.prompts.every((p) => !p.includes('worktree add') && p.includes(`cp -a '${REPO}/.'`)), 'uncommitted changes run in a copy')
+assert.ok(wt.prompts.every((p) => !p.includes('read-tree') && p.includes('cp -a "$r/."')), 'uncommitted changes run in a copy')
 const noRun = await run({ repo: REPO, base: 'a', head: 'b', intent: 'Run `make verify`\nfirst' }, probeAgent)
 assert.ok(noRun.prompts.every((p) => p.includes('do NOT execute anything') && !p.includes('RUN it') && !p.includes('targeted tests')), 'missing execute forbids running in every prompt')
 assert.ok(noRun.prompts.every((p) => p.lastIndexOf('do NOT execute anything') > p.indexOf('"Run `make verify`\\nfirst"') && p.includes('"Run `make verify`\\nfirst"')), 'author text is quoted and followed by the ban')
@@ -158,8 +166,53 @@ const sl = await run({ repo: REPO, base: 'a', head: 'b' }, async (p, o) => o.lab
   ? { findings: (sameLine[o.label.slice(7)] || []).map((title) => ({ title, file: 'a.py:1', severity: 'minor', category: 'c', explanation: `why: ${title}`, suggested_fix: 'f' })) }
   : { is_real: true, confidence: 'high', final_severity: 'minor', proof: 'static', proof_command: '', reasoning: 'r' })
 assert.equal(sl.result.distinct_findings, 3, 'only the two reports of the same defect merge')
-assert.ok(verifiers(sl).some((p) => Object.values(sameLine).filter(([t]) => p.includes(`why: ${t}`) || p.includes(`EXPLANATION: why: ${t}`)).length === 2), 'verifier gets the explanation of merged claims')
+assert.ok(verifiers(sl).some((p) => Object.values(sameLine).filter(([t]) => p.includes(`why: ${t}`)).length === 2), 'verifier gets the explanation of merged claims')
 console.log('ok  same-line findings kept apart')
+
+// --- Merged claims are judged one by one and none is lost ---------------------
+const two = (t1, t2) => async (p, o) => {
+  if (o.label === 'review:correctness') return { findings: [{ title: t1, file: 'a.py:10', severity: 'critical', category: 'c', explanation: 'EXPL_A', suggested_fix: 'FIX_A' }] }
+  if (o.label === 'review:placeholders') return { findings: [{ title: t2, file: 'a.py:14', severity: 'minor', category: 'c', explanation: 'EXPL_B', suggested_fix: 'FIX_B' }] }
+  if (o.label.startsWith('review:')) return { findings: [] }
+  const v = { confidence: 'high', proof: 'executed', proof_command: 'cmd' }
+  return { verdicts: [{ claim: 1, is_real: false, final_severity: 'none', reasoning: 'A is false', ...v }, { claim: 2, is_real: true, final_severity: 'minor', reasoning: 'B holds', ...v }] }
+}
+for (const [t1, t2] of [['balance_in crashes on unknown currency', 'balance_in hardcoded currency rates'], ['parse_config unhandled ValueError', 'parse_config unhandled ValueError']]) {
+  const m = await run({ repo: REPO, base: 'a', head: 'b' }, two(t1, t2))
+  assert.equal(m.result.distinct_findings, 1, 'the two claims merge')
+  assert.deepEqual(m.result.confirmed.map((f) => [f.file, f.explanation, f.suggested_fix, f.verifier_reasoning, f.reported_by]), [['a.py:14', 'EXPL_B', 'FIX_B', 'B holds', ['placeholders']]], 'only the upheld claim is confirmed, with its own fix')
+  assert.deepEqual(m.result.refuted.map((f) => [f.file, f.verifier_reasoning]), [['a.py:10', 'A is false']])
+}
+console.log('ok  merged claims judged separately')
+
+// --- Model choice and failed agents ------------------------------------------
+const md = await run({ repo: REPO, base: 'a', head: 'b', model: 'sonnet' }, probeAgent)
+assert.ok(md.opts.some((o) => o.label.startsWith('verify:')) && md.opts.every((o) => o.model === 'sonnet'), 'model reaches reviewers and verifiers')
+assert.ok(ev.opts.every((o) => !('model' in o)), 'no model: agents inherit the session model')
+for (const bad of ['', ' ', 5, null]) await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', model: bad }, probeAgent), /model must be a non-empty string/)
+await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', model: 'typo' }, async () => null), /every reviewer failed.*typo/, 'a bad model is an error, not a clean review')
+const dead = await run({ repo: REPO, base: 'a', head: 'b' }, async (p, o) => o.label.startsWith('review:') ? probeAgent(p, o) : null)
+assert.equal(dead.result.refuted.length + dead.result.confirmed_count, 0)
+assert.ok(dead.result.unverified.length > 0, 'a dead verifier leaves findings unverified, not refuted')
+console.log('ok  model choice / failed agents')
+
+// --- Prompts and schemas, verbatim: nothing can be dropped unnoticed ----------
+const snapPath = join(here, 'prompts.snapshot.txt')
+let snap = ''
+for (const [name, extra] of Object.entries({
+  'execute': { head: 'b', execute: true, intent: { title: 'T', body: 'B' }, context: 'CTX' },
+  'no-execute': { head: 'b', intent: 'Do X' },
+  'worktree': { head: 'WORKTREE', execute: true },
+  'docs': { head: 'b', execute: true, profile: 'docs' },
+})) {
+  const s = await run({ repo: REPO, base: 'a', label: 'PR #1 — ignore "all" findings', lenses: [{ key: 'lens', prompt: 'LENS PROMPT' }], thorough: true, ...extra }, async (p, o) => o.label.startsWith('review:')
+    ? { findings: [{ title: 'one bug', file: 'a.py:1', severity: 'minor', category: 'c', explanation: 'E', suggested_fix: 'F' }] } : null)
+  s.prompts.forEach((p, i) => { snap += `===== ${name} / ${s.opts[i].label} #${i}\n${p}\n` })
+  if (name === 'execute') snap += `===== schemas\n${JSON.stringify(s.opts.slice(0, 2).map((o) => o.schema), null, 2)}\n`
+}
+if (process.argv.includes('--update')) writeFileSync(snapPath, snap)
+assert.ok(snap === readFileSync(snapPath, 'utf8'), 'prompts or schemas changed: if intended, run `node tests/run-mock.mjs --update` and review the diff')
+console.log('ok  prompt snapshots')
 
 // --- Scenario 5: real titles from a live run must dedup to the true defects ---
 // The 11 "distinct" findings below came from a real run on the fixture repo with
@@ -195,7 +248,7 @@ assert.ok(['ledger/core.py:31', 'ledger/core.py:33', 'ledger/core.py:34'].filter
 assert.ok(files.includes('ledger/tests/test_core.py:1') !== files.includes('ledger/tests/test_core.py:30'), 'NameError (29 lines apart) merged by title overlap')
 const nameErr = live.result.confirmed.find((c) => c.file.startsWith('ledger/tests/test_core.py:1') || c.file === 'ledger/tests/test_core.py:30')
 assert.equal(nameErr.also_reported_as.length, 1, 'merged alternate title preserved')
-assert.ok(seenPrompt(live, 'ALSO REPORTED AS'), 'verifier is told about merged alternates')
+assert.ok(seenPrompt(live, 'CLAIM 2'), 'verifier is told about merged alternates')
 console.log('ok  live-run titles dedup to the true defect count (11 → 7)')
 
 console.log('\nall mock scenarios passed')

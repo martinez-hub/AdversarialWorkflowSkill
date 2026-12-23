@@ -8,7 +8,7 @@ Independent reviewers each inspect the diff through a different lens (correctnes
 diff ──► review:<lens> ×10 ──► dedup ──► verify:<finding> ×N ──► confirmed / refuted
 ```
 
-A run spawns one subagent per lens plus one per distinct finding. Reference runs with the earlier 6-lens `code` profile used 14 to 17 agents, 400k to 550k tokens and about 2.5 minutes. The profile now has 10 lenses, so expect more; `--thorough` costs more again. Because of that cost it is an explicit opt-in: Claude runs it when you type `/adversarial-workflow` or ask for an adversarial review, and never for routine review requests.
+A run spawns one subagent per lens plus one per distinct finding. Reviewing a diff of about 225 lines used 23 agents, 1.9M tokens and under 2 minutes; `--thorough` costs more. Because of that cost it is an explicit opt-in: Claude runs it when you type `/adversarial-workflow` or ask for an adversarial review, and never for routine review requests.
 
 ## Install
 
@@ -75,6 +75,7 @@ or turn auto-update on once: `/plugin`, **Marketplaces** tab, select `adversaria
 /adversarial-workflow src/api/           # uncommitted changes under a path
 /adversarial-workflow 57 --thorough      # more lenses, 2 verifiers per finding (unanimity)
 /adversarial-workflow 57 --profile docs  # force a profile (auto-detected otherwise)
+/adversarial-workflow 57 --model sonnet  # model for every agent (default: your session's model)
 ```
 
 You get confirmed findings grouped by severity, each with `file:line`, what triggers it, a suggested fix, the lenses that reported it, and whether the verifier reproduced it by running the code or confirmed it by reading only. When a kind of defect recurs, the report also suggests a type, lint rule or CI check to prevent it. Refuted findings are listed with the verifier's reason, so you can overrule one. Claude then offers to fix. It never pushes, merges, or comments on the PR.
@@ -98,9 +99,11 @@ These are judged on their own evidence (a repo-wide usage search, the shortfall 
 
 You can also ask, in plain words, to restrict the review to sub-paths, give the reviewers extra context (test command, PR intent), supply custom lenses, or raise the verification cap (`maxVerify`, default 40). Findings over the cap are reported as unverified, never dropped.
 
+`--model` takes an alias (`opus`, `sonnet`, `haiku`) or a full model ID that your Claude Code can use. It applies to reviewers and verifiers alike. If the name does not work, the run fails with an error instead of reporting a clean review.
+
 ### Running the code under review
 
-To prove a bug, agents run the changed code in a temporary worktree (or a copy, for uncommitted changes), so your checkout is left alone. That only happens for code Claude can tell is trusted: PRs from the same repository, or your own commits. It is off for fork PRs, bot PRs, dependency updates and anything of unclear origin; those findings rest on reading only, unless you ask for the code to be run. This is an instruction to the agents, not a sandbox: use an isolated environment for code you do not trust.
+To prove a bug, agents run the changed code in a private temporary copy that is deleted afterwards, so your checkout and git state are left alone. That only happens for code Claude can tell is trusted: PRs from the same repository, or commits made in your local clone (author names and emails are not trusted, since anyone can set them). It is off for fork PRs, bot PRs, dependency updates and anything of unclear origin; those findings rest on reading only, unless you ask for the code to be run. This is an instruction to the agents, not a sandbox: use an isolated environment for code you do not trust.
 
 ### Limits
 
@@ -113,6 +116,7 @@ To prove a bug, agents run the changed code in a temporary worktree (or a copy, 
 - `skills/adversarial-workflow/SKILL.md` — instructions Claude follows (resolve target → launch → report).
 - `skills/adversarial-workflow/adversarial-review.js` — the workflow script.
 - `tests/run-mock.mjs` — offline tests of the script logic (`node tests/run-mock.mjs`).
+- `tests/prompts.snapshot.txt` — the exact prompts and schemas per mode; after an intended change run `node tests/run-mock.mjs --update` and review the diff.
 - `tests/make-fixture.sh` — throwaway repo with planted bugs for an end-to-end check.
 
 See [CHANGELOG.md](CHANGELOG.md) for design notes and changes from the original command.

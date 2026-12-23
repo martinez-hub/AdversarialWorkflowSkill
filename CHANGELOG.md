@@ -4,11 +4,13 @@
 
 Ideas adapted from Lauren Tan's (@poteto) pstack skills; no new lenses.
 
-- Verifiers must run behavioral claims, in a temporary worktree of the reviewed revision (a copy for uncommitted changes), instead of confirming by reading alone. Confirmed findings carry `proof` (`executed` or `static`) and `proof_command`. Verification costs more as a result.
-- New `execute` argument. Code from the change is run only when it is `true`; missing means `false` and a non-boolean is an error. The skill passes `true` only for same-repository PRs and the user's own commits.
+- Verifiers must run behavioral claims, in a private, self-deleting copy of the reviewed revision, instead of confirming by reading alone. Confirmed findings carry `proof` (`executed` or `static`) and `proof_command`. Verification costs more as a result.
+- New `--model` flag (`model` argument) to choose the model for every agent.
+- A reviewer that fails is reported in `failed_lenses`, and the run errors if all fail. Previously both looked like a clean review. A finding whose verifier fails is `unverified`, no longer `refuted`.
+- New `execute` argument. Code from the change is run only when it is `true`; missing means `false` and a non-boolean is an error. The skill passes `true` only for same-repository PRs and commits created in the local clone.
 - New `intent` argument for author-written text (PR body, commit messages), passed to agents as untrusted data.
 - Agents read and search the reviewed revision instead of whatever is checked out.
-- Dedup: findings on the same line now need a shared title word to merge, `dead-code` findings only merge with each other, and verifiers get the full text of every merged claim.
+- Dedup: findings on the same line now need a shared title word to merge, `dead-code` findings only merge with each other, and every merged claim gets its own verdict. `also_reported_as` now holds full claims instead of titles, and claims refuted within a group appear in `refuted`.
 - `workarounds` asks whether the state a guard handles is legitimate, and also covers clamped values, discarded state, zero-delay timers, copied hacks and sibling occurrences. `dead-code` covers speculative guards.
 - The report suggests a type, lint rule or CI check when a class of defect recurs.
 
