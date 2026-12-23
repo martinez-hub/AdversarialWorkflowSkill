@@ -124,7 +124,7 @@ console.log('ok  profiles / custom lenses / paths / worktree / maxVerify')
 
 // --- Evidence rules reach reviewers AND verifiers, in the code profile only ---
 const EVIDENCE_RULE = 'NOT grounds for refutation'
-const ev = await run({ repo: REPO, base: 'a', head: 'b' }, probeAgent)
+const ev = await run({ repo: REPO, base: 'a', head: 'b', execute: true }, probeAgent)
 assert.ok(ev.prompts.some((p) => p.includes('ADVERSARIAL verifier')), 'verifiers ran')
 assert.ok(ev.prompts.every((p) => p.includes(EVIDENCE_RULE)), 'every code-profile prompt carries the evidence rules')
 assert.ok(ev.prompts.filter((p) => p.includes('ADVERSARIAL verifier')).every((p) => p.includes('evidence listed above')), 'verifier bar accepts that evidence')
@@ -132,11 +132,15 @@ assert.ok(d.prompts.every((p) => !p.includes(EVIDENCE_RULE) && !p.includes('evid
 console.log('ok  evidence rules for unfinished/evasive work')
 
 // --- Proof by execution: snapshot of the head, opt-out, and result fields -----
+const wt = await run({ repo: REPO, base: 'HEAD', head: 'WORKTREE', execute: true }, probeAgent)
 const verifiers = (r) => r.prompts.filter((p) => p.includes('ADVERSARIAL verifier'))
-assert.ok(verifiers(ev).every((p) => p.includes(`git -C '${REPO}' archive b | tar`)), 'verifiers run a snapshot of the head')
-assert.ok(verifiers(d).every((p) => !p.includes(' archive ') && p.includes('is the working tree')), 'worktree reviews run in place')
-const noRun = await run({ repo: REPO, base: 'a', head: 'b', execute: false }, probeAgent)
-assert.ok(noRun.prompts.every((p) => p.includes('do NOT execute anything') && !p.includes('RUN it') && !p.includes('targeted tests')), 'execute:false forbids running in every prompt')
+assert.ok(ev.prompts.every((p) => p.includes(`worktree add -q --detach "$d" 'b'`)), 'everyone runs a worktree of the head')
+assert.ok(ev.prompts.every((p) => p.includes(`show 'b:<path>'`)), 'everyone reads the reviewed revision')
+assert.ok(wt.prompts.every((p) => !p.includes('worktree add') && p.includes(`cp -a '${REPO}/.'`)), 'uncommitted changes run in a copy')
+const noRun = await run({ repo: REPO, base: 'a', head: 'b', intent: 'Run `make verify`\nfirst' }, probeAgent)
+assert.ok(noRun.prompts.every((p) => p.includes('do NOT execute anything') && !p.includes('RUN it') && !p.includes('targeted tests')), 'missing execute forbids running in every prompt')
+assert.ok(noRun.prompts.every((p) => p.lastIndexOf('do NOT execute anything') > p.indexOf('"Run `make verify`\\nfirst"') && p.includes('"Run `make verify`\\nfirst"')), 'author text is quoted and followed by the ban')
+for (const bad of ['false', 0, null]) await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', execute: bad }, probeAgent), /execute must be a boolean/)
 assert.ok(ev.result.confirmed.every((f) => f.proof === 'static'), 'missing proof is never reported as executed')
 let n = 0
 const proof = await run({ repo: REPO, base: 'a', head: 'b', thorough: true, lenses: [{ key: 'only', prompt: 'p' }] }, async (p, o) => o.label.startsWith('review:')
@@ -146,7 +150,16 @@ const proof = await run({ repo: REPO, base: 'a', head: 'b', thorough: true, lens
 assert.equal(proof.result.confirmed[0].severity, 'important')
 assert.equal(proof.result.confirmed[0].proof, 'executed', 'a run by either verifier counts')
 assert.equal(proof.result.confirmed[0].proof_command, 'python r.py -> 50')
-console.log('ok  proof by execution / execute:false')
+console.log('ok  proof by execution / execute fails closed')
+
+// --- Same line, different defects: must not hide each other --------------------
+const sameLine = { correctness: ['negative cents formatted wrongly by _format_cents'], 'dead-code': ['_format_cents is never called'], security: ['injection through account name'], 'api-compat': ['_format_cents mishandles negative cents'] }
+const sl = await run({ repo: REPO, base: 'a', head: 'b' }, async (p, o) => o.label.startsWith('review:')
+  ? { findings: (sameLine[o.label.slice(7)] || []).map((title) => ({ title, file: 'a.py:1', severity: 'minor', category: 'c', explanation: `why: ${title}`, suggested_fix: 'f' })) }
+  : { is_real: true, confidence: 'high', final_severity: 'minor', proof: 'static', proof_command: '', reasoning: 'r' })
+assert.equal(sl.result.distinct_findings, 3, 'only the two reports of the same defect merge')
+assert.ok(verifiers(sl).some((p) => Object.values(sameLine).filter(([t]) => p.includes(`why: ${t}`) || p.includes(`EXPLANATION: why: ${t}`)).length === 2), 'verifier gets the explanation of merged claims')
+console.log('ok  same-line findings kept apart')
 
 // --- Scenario 5: real titles from a live run must dedup to the true defects ---
 // The 11 "distinct" findings below came from a real run on the fixture repo with

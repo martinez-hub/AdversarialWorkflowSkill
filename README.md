@@ -96,7 +96,16 @@ These are judged on their own evidence (a repo-wide usage search, the shortfall 
 | `docs` | only docs/notebooks changed | prose-vs-code, reader-runnability, link-integrity, consistency-regression (+ docs-build, file-format) |
 | `deps` | only lockfiles/manifests changed | diff-scope, lock-integrity, supply-chain, manifest-consistency (+ test-impact, ci-coverage) |
 
-You can also ask, in plain words, to restrict the review to sub-paths, give the reviewers extra context (test command, PR intent), supply custom lenses, or raise the verification cap (`maxVerify`, default 40). Verifiers execute code from the change; for fork PRs this is off unless you ask for it (`execute`). Findings over the cap are reported as unverified, never dropped.
+You can also ask, in plain words, to restrict the review to sub-paths, give the reviewers extra context (test command, PR intent), supply custom lenses, or raise the verification cap (`maxVerify`, default 40). Findings over the cap are reported as unverified, never dropped.
+
+### Running the code under review
+
+To prove a bug, agents run the changed code in a temporary worktree (or a copy, for uncommitted changes), so your checkout is left alone. That only happens for code Claude can tell is trusted: PRs from the same repository, or your own commits. It is off for fork PRs, bot PRs, dependency updates and anything of unclear origin; those findings rest on reading only, unless you ask for the code to be run. This is an instruction to the agents, not a sandbox: use an isolated environment for code you do not trust.
+
+### Limits
+
+- Reviews of uncommitted changes use `git diff`, which skips new files until you `git add` them.
+- A clean result means these lenses found nothing, not that the code is bug-free.
 
 ## Layout
 

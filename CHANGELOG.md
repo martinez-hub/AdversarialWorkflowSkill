@@ -4,8 +4,11 @@
 
 Ideas adapted from Lauren Tan's (@poteto) pstack skills; no new lenses.
 
-- Verifiers must run behavioral claims, against a snapshot of the reviewed revision, instead of confirming by reading alone. Confirmed findings carry `proof` (`executed` or `static`) and `proof_command`. Verification costs more as a result.
-- New `execute` argument. `false` forbids running code from the change; the skill sets it for fork PRs unless the user says otherwise.
+- Verifiers must run behavioral claims, in a temporary worktree of the reviewed revision (a copy for uncommitted changes), instead of confirming by reading alone. Confirmed findings carry `proof` (`executed` or `static`) and `proof_command`. Verification costs more as a result.
+- New `execute` argument. Code from the change is run only when it is `true`; missing means `false` and a non-boolean is an error. The skill passes `true` only for same-repository PRs and the user's own commits.
+- New `intent` argument for author-written text (PR body, commit messages), passed to agents as untrusted data.
+- Agents read and search the reviewed revision instead of whatever is checked out.
+- Dedup: findings on the same line now need a shared title word to merge, `dead-code` findings only merge with each other, and verifiers get the full text of every merged claim.
 - `workarounds` asks whether the state a guard handles is legitimate, and also covers clamped values, discarded state, zero-delay timers, copied hacks and sibling occurrences. `dead-code` covers speculative guards.
 - The report suggests a type, lint rule or CI check when a class of defect recurs.
 
