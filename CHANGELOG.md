@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0 — 2026-12-23
+
+Ideas adapted from Lauren Tan's (@poteto) pstack skills; no new lenses.
+
+- Verifiers must run behavioral claims, in a private, self-deleting copy of the reviewed revision, instead of confirming by reading alone. Confirmed findings carry `proof` (`executed` or `static`) and `proof_command`. Verification costs more as a result.
+- New `--model` flag (`model` argument) to choose the model for every agent.
+- A reviewer that fails is reported in `failed_lenses`, and the run errors if all fail. Previously both looked like a clean review. A finding whose verifier fails is `unverified`, no longer `refuted`.
+- New `execute` argument. Code from the change is run only when it is `true`; missing means `false` and a non-boolean is an error. The skill passes `true` only for same-repository PRs and branches whose every commit beyond the default branch was created in the local clone.
+- New `intent` argument for author-written text (PR body, commit messages), passed to agents as untrusted data.
+- Agents read and search the reviewed revision instead of whatever is checked out.
+- Dedup: findings on the same line now need a shared title word to merge, `dead-code` findings only merge with each other, and every merged claim gets its own verdict. `also_reported_as` now holds full claims, each with its own severity and proof, instead of titles. Claims refuted within a group appear in `refuted`.
+- Every result entry now has `category`; `unverified` entries add `unverified_reason`.
+- Reviews of uncommitted changes include new files that were never `git add`ed.
+- Repository paths and refs containing a quote no longer break the generated commands, and a `lenses` argument with no valid entry is an error.
+- `workarounds` asks whether the state a guard handles is legitimate, and also covers clamped values, discarded state, zero-delay timers, copied hacks and sibling occurrences. `dead-code` covers speculative guards.
+- The report suggests a type, lint rule or CI check when a class of defect recurs.
+
+## 1.1.0 — 2026-12-23
+
+- Four new standard lenses in the `code` profile: `wrong-implementation`, `placeholders`, `workarounds` (including excuse comments) and `dead-code`. The profile goes from 6 to 10 lenses (13 with `--thorough`), so runs cost more; the published cost figures predate this.
+- Reviewers and verifiers in the `code` profile now accept evidence suited to these defects. The "concrete, reproducible trigger" rule would otherwise have refuted most of them. A comment admitting a shortfall is no longer grounds for refutation.
+- The context blurb now always carries the intent of the change (commit messages when there is no PR), and fixes must address the shortfall rather than delete the comment.
+- The fixture plants one defect per new lens plus a legitimate-comment decoy.
+
 ## 1.0.5 — 2026-10-12
 
 - Docs only. Cost figures now span both reference runs: 14–17 agents, 400k–550k tokens, ~2.5 min.

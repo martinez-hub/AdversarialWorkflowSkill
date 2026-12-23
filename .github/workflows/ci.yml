@@ -13,6 +13,8 @@ jobs:
           node-version: 22
       - name: Offline workflow-logic tests (mocked agents)
         run: node tests/run-mock.mjs
+      - name: Tests notice deliberate breakage
+        run: node tests/mutate.mjs
       - name: SKILL.md frontmatter sanity
         run: |
           f=skills/adversarial-workflow/SKILL.md
