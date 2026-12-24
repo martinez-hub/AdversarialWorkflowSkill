@@ -133,13 +133,17 @@ const READ_HEAD = head === 'WORKTREE' ? '' : `The checkout may be at a DIFFERENT
 // Anything run goes in a private copy with its own git metadata: the head is usually not
 // checked out, agents run in parallel, and a worktree would share refs, stash and config
 // with the user's repo. One subshell, because shell variables do not survive between calls.
-const exportOf = (ref) => ref === 'WORKTREE'
+const exportTree = (tree) => `GIT_INDEX_FILE="$d/index" git -C "$r" read-tree ${tree} && GIT_INDEX_FILE="$d/index" git -C "$r" checkout-index -a --prefix="$d/src/"`
+const exportHead = head === 'WORKTREE'
   ? `cp -a "$r/." "$d/src" && rm -rf "$d/src/.git"`
-  : `GIT_INDEX_FILE="$d/index" git -C "$r" read-tree ${sq(ref)} && GIT_INDEX_FILE="$d/index" git -C "$r" checkout-index -a --prefix="$d/src/"`
+  : exportTree(sq(head))
+// The base is the common ancestor, which is what the diff is taken from. The tip of a base that
+// has diverged holds code nobody checked for trust, and unrelated changes.
+const exportBase = exportTree(head === 'WORKTREE' ? sq(base) : `"$(git -C "$r" merge-base ${sq(base)} ${sq(head)})"`)
 const ISOLATE = `Never run code in the repo itself, which the user and other agents share. Run it in a private copy that deletes itself, as ONE shell call (repeat it for each run; keep the \`|| exit 1\`, which stops your commands from running in the repo if the setup fails):
-\`( r=${sq(repo)}; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && mkdir "$d/src" && ${exportOf(head)} && git -C "$d/src" init -q && cd "$d/src" || exit 1; <your commands> )\`
+\`( r=${sq(repo)}; d=$(mktemp -d) && trap 'rm -rf "$d"' EXIT && mkdir "$d/src" && ${exportHead} && git -C "$d/src" init -q && cd "$d/src" || exit 1; <your commands> )\`
 The copy has no git history${head === 'WORKTREE' ? '' : ', submodules or untracked and installed dependencies'}; a failure caused by that says nothing about the claim. Query history in the original repo, read-only.
-To run the BASE revision, make the same call with \`${exportOf(base)}\` in place of \`${exportOf(head)}\`.`
+To run the BASE revision, make the same call with \`${exportBase}\` in place of \`${exportHead}\`.`
 
 // Without this, a failure the change introduced is easily taken for one that was already there.
 const COMPARE = `COMPARE WITH THE BASE: where behavior may have changed, ${execute ? 'run the same script on both revisions' : 'read the code at both revisions'}. Something that worked on the base and no longer does is a finding, even when it fails with a clear message, unless the stated intent says so. Vary ONE thing at a time: an input that already fails on the base can hide a new failure behind the old one.`

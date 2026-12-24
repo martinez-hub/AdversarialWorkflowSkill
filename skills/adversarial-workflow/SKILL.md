@@ -35,7 +35,7 @@ Parse `$ARGUMENTS`: the first token is the target; `--thorough` (or words like d
 | *(empty)* | `git merge-base HEAD <default>` where `<default>` = `git symbolic-ref --short refs/remotes/origin/HEAD` (fallback `origin/main`, `main`, `origin/master`) | `HEAD` | `<branch> vs <default>` |
 | bare number `57` | `git fetch origin pull/57/head:refs/remotes/origin/pr/57` (works for forks) then `git merge-base origin/<baseRefName> origin/pr/57` with `baseRefName` from `gh pr view 57 --json baseRefName --jq .baseRefName` | `origin/pr/57` SHA | `PR #57 — <title>` |
 | branch/ref `feat-x` | `git merge-base feat-x <default>` | `feat-x` | `feat-x vs <default>` |
-| range `A..B` / `A...B` | `A` | `B` | `A...B` |
+| range `A..B` / `A...B` | `git merge-base A B` (never `A` itself: if the two have diverged, `A` holds code the `execute` check does not cover) | `B` | `A...B` |
 | existing path or `.` | `HEAD` | the literal string `WORKTREE` (uncommitted changes: `git diff HEAD -- <path>` plus new files from `git ls-files --others --exclude-standard -- <path>`) | `<path> (working tree)` |
 
 - `repo = $(git rev-parse --show-toplevel)` (absolute). Resolve refs to full SHAs where possible.

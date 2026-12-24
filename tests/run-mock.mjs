@@ -138,7 +138,7 @@ console.log('ok  profiles / custom lenses / paths / worktree / maxVerify')
 
 // --- Everyone compares with the base, by running it only when that is allowed --
 const cmp = await run({ repo: REPO, base: 'a', head: 'b', execute: true }, probeAgent)
-assert.ok(cmp.prompts.every((p) => p.includes('run the same script on both revisions') && p.includes(`read-tree 'a'`)))
+assert.ok(cmp.prompts.every((p) => p.includes('run the same script on both revisions') && p.includes(`merge-base 'a' 'b'`)))
 assert.ok(d.prompts.every((p) => p.includes('read the code at both revisions') && !p.includes('run the same script')))
 
 // --- Evidence rules reach reviewers AND verifiers, in the code profile only ---
@@ -271,8 +271,8 @@ try {
   const sh = (cmd, cwd = r) => execFileSync('bash', ['-c', cmd], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   mkdirSync(r)
   sh('git init -q -b main . && echo one > a && git add a && git -c user.name=n -c user.email=e@x commit -qm x && echo two > a && echo new > untracked')
-  const cmds = async (head) => {
-    const p = (await run({ repo: r, base: 'main', head, execute: true }, async () => ({ findings: [] }))).prompts[0]
+  const cmds = async (head, base = 'main') => {
+    const p = (await run({ repo: r, base, head, execute: true }, async () => ({ findings: [] }))).prompts[0]
     const [, baseExport, headExport] = p.match(/same call with `(.*?)` in place of `(.*?)`\.$/m)
     return { copy: p.match(/^`(\( r=.*\))`$/m)[1], baseExport, headExport, show: p.match(/`(git -C [^`]* show [^`]*)`/)?.[1], fresh: p.match(/`(git -C [^`]* ls-files [^`]*)`/)?.[1] }
   }
@@ -285,6 +285,11 @@ try {
   assert.throws(() => sh(job(bad.copy, 'true; touch LEAK')), 'failed setup fails the call')
   assert.ok(wt2.copy.includes(wt2.headExport), 'the base instruction names text that is in the call')
   assert.match(sh(job(wt2.copy.replace(wt2.headExport, () => wt2.baseExport), 'cat a; ls')), /^one\na\n$/, 'the base revision runs with the documented replacement')
+  const c = (msg) => `git add ${msg} && git -c user.name=n -c user.email=e@x commit -qm ${msg}`
+  sh(`git stash -q && git checkout -q -b theirs && echo evil > payload && ${c('payload')} && git checkout -q -b mine main && echo m > mine && ${c('mine')} && git checkout -q main && git stash pop -q`)
+  const div = await cmds('mine', 'theirs')
+  assert.match(sh(job(div.copy, 'ls')), /^a\nmine\n$/)
+  assert.match(sh(job(div.copy.replace(div.headExport, () => div.baseExport), 'ls')), /^a\n$/, 'a diverged base runs as the common ancestor, without its own commits')
   assert.equal(sh('git status --short'), ' M a\n?? untracked\n', 'the repo is untouched, even when setup fails')
 } finally { rmSync(tmp, { recursive: true, force: true }) }
 console.log('ok  generated shell commands')
