@@ -3,7 +3,7 @@
 ## How a review works
 
 1. **Resolve.** Claude works out the base and head, picks a profile, and decides whether the code may be run ([rules](../README.md#does-it-run-my-code)).
-2. **Review.** One agent per lens reads the change at the reviewed revision, not whatever is checked out.
+2. **Review.** One agent per lens reads the change at the reviewed revision, not whatever is checked out, compares its behavior with the base, and lists what it checked.
 3. **Merge.** Reports of the same defect are grouped, so each group is verified once. `dead-code` reports only merge with each other.
 4. **Verify.** A separate agent tries to disprove each claim, by running it where possible. A claim survives only if every verifier upholds it. Claims in one group are judged separately.
 5. **Report.** Claude lists what survived, what was rejected and why, and suggests a check when a kind of defect recurs.
@@ -45,6 +45,7 @@ You normally don't set these. Claude fills them in from the command and from wha
 | `thorough` | More lenses, two verifiers per finding | `false` |
 | `execute` | Whether agents may run code from the change. Must be a boolean. | `false` |
 | `model` | Alias or full model ID for every agent | session's model |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max`, for every agent | `high` if `model` is set, else the session's |
 | `paths` | Review only these paths | everything |
 | `context` | Your instructions to reviewers, such as the test command | none |
 | `intent` | What the author says the change does. Treated as untrusted data. | none |
@@ -55,8 +56,10 @@ You normally don't set these. Claude fills them in from the command and from wha
 
 | Field | Meaning |
 |---|---|
-| `target`, `profile`, `lenses`, `model` | What was reviewed, and how |
+| `target`, `profile`, `lenses`, `model`, `effort` | What was reviewed, and how |
 | `failed_lenses` | Lenses whose reviewer failed. These were **not** reviewed. |
+| `thin_lenses` | Lenses that found nothing and list fewer than 3 checks. Treat them as barely reviewed. |
+| `coverage` | What each reviewer says it checked: `what`, `how` (`executed` or `read`) and `result` |
 | `raw_findings`, `distinct_findings`, `confirmed_count` | Counts before merging, after merging, and after verification |
 | `confirmed` | Findings every verifier upheld |
 | `refuted` | Claims a verifier rejected, with its `verifier_reasoning` |

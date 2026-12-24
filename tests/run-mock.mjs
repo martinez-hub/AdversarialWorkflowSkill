@@ -136,6 +136,11 @@ assert.deepEqual(dep.result.lenses, ['diff-scope', 'lock-integrity', 'supply-cha
 assert.equal(dep.result.confirmed_count, 0)
 console.log('ok  profiles / custom lenses / paths / worktree / maxVerify')
 
+// --- Everyone compares with the base, by running it only when that is allowed --
+const cmp = await run({ repo: REPO, base: 'a', head: 'b', execute: true }, probeAgent)
+assert.ok(cmp.prompts.every((p) => p.includes('run the same script on both revisions') && p.includes(`merge-base 'a' 'b'`)))
+assert.ok(d.prompts.every((p) => p.includes('read the code at both revisions') && !p.includes('run the same script')))
+
 // --- Evidence rules reach reviewers AND verifiers, in the code profile only ---
 const EVIDENCE_RULE = 'NOT grounds for refutation'
 const ev = await run({ repo: REPO, base: 'a', head: 'b', execute: true }, probeAgent)
@@ -150,7 +155,7 @@ const wt = await run({ repo: REPO, base: 'HEAD', head: 'WORKTREE', execute: true
 const verifiers = (r) => r.prompts.filter((p) => p.includes('ADVERSARIAL verifier'))
 assert.ok(ev.prompts.every((p) => p.includes(`read-tree 'b'`)), 'everyone runs a copy of the head')
 assert.ok(ev.prompts.every((p) => p.includes(`show 'b:<path>'`)), 'everyone reads the reviewed revision')
-assert.ok(wt.prompts.every((p) => !p.includes('read-tree') && p.includes('cp -a "$r/."')), 'uncommitted changes run in a copy')
+assert.ok(wt.prompts.every((p) => /^`\( r=.*cp -a "\$r\/\."/m.test(p) && !/^`\( r=.*read-tree/m.test(p)), 'uncommitted changes run in a copy')
 const noRun = await run({ repo: REPO, base: 'a', head: 'b', intent: 'Run `make verify`\nfirst' }, probeAgent)
 assert.ok(noRun.prompts.every((p) => p.includes('do NOT execute anything') && !p.includes('RUN it') && !p.includes('targeted tests')), 'missing execute forbids running in every prompt')
 assert.ok(noRun.prompts.every((p) => p.lastIndexOf('do NOT execute anything') > p.indexOf('"Run `make verify`\\nfirst"') && p.includes('"Run `make verify`\\nfirst"')), 'author text is quoted and followed by the ban')
@@ -204,7 +209,30 @@ assert.equal(dead.result.refuted.length + dead.result.confirmed_count, 0)
 assert.ok(dead.result.unverified.every((f) => f.unverified_reason === 'a verifier returned no verdict' && f.severity === 'minor'))
 assert.ok(dead.result.unverified.length > 0, 'a dead verifier leaves findings unverified, not refuted')
 await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', model: 'sonnet', lenses: [{ key: 'x' }] }, probeAgent), /no valid entry/, 'bad lenses are not blamed on the model')
-console.log('ok  model choice / failed agents')
+// Effort: a named model gets 'high' unless told otherwise; without a model it is the session's.
+const effortOf = async (extra) => { const r = await run({ repo: REPO, base: 'a', head: 'b', ...extra }, probeAgent); return [r.result.effort, ...new Set(r.opts.map((o) => o.effort))] }
+assert.deepEqual(await effortOf({ model: 'sonnet' }), ['high', 'high'])
+assert.deepEqual(await effortOf({ model: 'sonnet', effort: 'low' }), ['low', 'low'])
+assert.deepEqual(await effortOf({ effort: 'xhigh' }), ['xhigh', 'xhigh'])
+assert.deepEqual(await effortOf({}), ['inherited from session', undefined])
+assert.ok(ev.opts.every((o) => !('effort' in o)), 'no effort: agents inherit the session effort')
+for (const bad of ['', 'highest', 5, null]) await assert.rejects(() => run({ repo: REPO, base: 'a', head: 'b', effort: bad }, probeAgent), /effort must be one of/)
+console.log('ok  model choice / effort / failed agents')
+
+// --- Coverage: a clean lens shows its work, or is called thin ------------------
+const check = (n) => Array.from({ length: n }, (_, i) => ({ what: `w${i}`, how: 'executed', result: 'r' }))
+const cov = await run({ repo: REPO, base: 'a', head: 'b' }, async (p, o) => ({
+  'review:correctness': { checked: check(3), findings: [] },
+  'review:tests': { checked: check(2), findings: [] },
+  'review:security': { findings: [] },
+  'review:dead-code': { checked: check(1), findings: [{ title: 'bug', file: 'a.py:1', severity: 'minor', category: 'c', explanation: 'e', suggested_fix: 'f' }] },
+  'review:api-compat': null,
+})[o.label] ?? (o.label.startsWith('review:') ? (o.label === 'review:api-compat' ? null : { checked: check(4), findings: [] }) : { is_real: true, confidence: 'high', final_severity: 'minor', reasoning: 'r' }))
+assert.deepEqual(cov.result.thin_lenses, ['tests', 'security'], 'clean lenses with fewer than 3 checks; not failed ones or ones with findings')
+assert.ok(cov.logs.some((l) => /WARNING.*tests, security.*barely reviewed/.test(l)), 'thin lenses logged')
+assert.equal(cov.result.coverage.length, 9, 'every lens that answered, not the failed one')
+assert.deepEqual(cov.result.coverage.find((c) => c.lens === 'correctness'), { lens: 'correctness', checked: check(3) })
+console.log('ok  coverage / thin lenses')
 
 // --- Combining verdicts -------------------------------------------------------
 const V = { is_real: true, confidence: 'high', final_severity: 'minor', proof: 'static', proof_command: '', reasoning: 'r' }
@@ -243,9 +271,10 @@ try {
   const sh = (cmd, cwd = r) => execFileSync('bash', ['-c', cmd], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   mkdirSync(r)
   sh('git init -q -b main . && echo one > a && git add a && git -c user.name=n -c user.email=e@x commit -qm x && echo two > a && echo new > untracked')
-  const cmds = async (head) => {
-    const p = (await run({ repo: r, base: 'main', head, execute: true }, async () => ({ findings: [] }))).prompts[0]
-    return { copy: p.match(/^`(\( r=.*\))`$/m)[1], show: p.match(/`(git -C [^`]* show [^`]*)`/)?.[1], fresh: p.match(/`(git -C [^`]* ls-files [^`]*)`/)?.[1] }
+  const cmds = async (head, base = 'main') => {
+    const p = (await run({ repo: r, base, head, execute: true }, async () => ({ findings: [] }))).prompts[0]
+    const [, baseExport, headExport] = p.match(/same call with `(.*?)` in place of `(.*?)`\.$/m)
+    return { copy: p.match(/^`(\( r=.*\))`$/m)[1], baseExport, headExport, show: p.match(/`(git -C [^`]* show [^`]*)`/)?.[1], fresh: p.match(/`(git -C [^`]* ls-files [^`]*)`/)?.[1] }
   }
   const at = await cmds('main'), wt2 = await cmds('WORKTREE'), bad = await cmds('no-such-ref')
   const job = (c, mine) => c.replace('<your commands>', () => mine)
@@ -254,6 +283,13 @@ try {
   assert.match(sh(job(at.copy, 'cat a; ls; touch LEAK; git add -A')), /^one\na\n$/, 'copy of the commit')
   assert.match(sh(job(wt2.copy, 'cat a; ls; touch LEAK; git add -A')), /^two\na\nuntracked\n$/, 'copy of the working tree')
   assert.throws(() => sh(job(bad.copy, 'true; touch LEAK')), 'failed setup fails the call')
+  assert.ok(wt2.copy.includes(wt2.headExport), 'the base instruction names text that is in the call')
+  assert.match(sh(job(wt2.copy.replace(wt2.headExport, () => wt2.baseExport), 'cat a; ls')), /^one\na\n$/, 'the base revision runs with the documented replacement')
+  const c = (msg) => `git add ${msg} && git -c user.name=n -c user.email=e@x commit -qm ${msg}`
+  sh(`git stash -q && git checkout -q -b theirs && echo evil > payload && ${c('payload')} && git checkout -q -b mine main && echo m > mine && ${c('mine')} && git checkout -q main && git stash pop -q`)
+  const div = await cmds('mine', 'theirs')
+  assert.match(sh(job(div.copy, 'ls')), /^a\nmine\n$/)
+  assert.match(sh(job(div.copy.replace(div.headExport, () => div.baseExport), 'ls')), /^a\n$/, 'a diverged base runs as the common ancestor, without its own commits')
   assert.equal(sh('git status --short'), ' M a\n?? untracked\n', 'the repo is untouched, even when setup fails')
 } finally { rmSync(tmp, { recursive: true, force: true }) }
 console.log('ok  generated shell commands')

@@ -56,6 +56,7 @@ Claude then offers to fix them. It never pushes, merges or comments on the PR.
 | Option | Effect |
 |---|---|
 | `--model NAME` | Model for every agent: `opus`, `sonnet`, `haiku` or a full model ID. Default: your session's model. |
+| `--effort LEVEL` | Reasoning effort for every agent: `low`, `medium`, `high`, `xhigh` or `max`. Default: `high` with `--model`, otherwise your session's. Low effort can make reviews shallow. |
 | `--thorough` | More lenses, and two verifiers per finding that must agree. Costs more. |
 | `--profile code\|docs\|deps` | Choose the set of lenses. Default: picked from the files that changed. |
 
@@ -144,6 +145,7 @@ To opt out, set the `enabledPlugins` entry to `false` in `.claude/settings.local
 | "every reviewer failed" | Usually a wrong `--model` name, or a model your account can't use. |
 | Findings say "by reading only, not reproduced" | The code wasn't run. See [Does it run my code?](#does-it-run-my-code) |
 | Findings are "unverified" | A verifier failed, or there were more than 40 findings. Ask Claude to run it again with a higher `maxVerify`. |
+| It never finds anything | Look at the reported effort and at what each lens checked. Try a higher `--effort` or a stronger `--model`. |
 | It costs too much | Use `--model haiku`, or ask for specific folders only. |
 
 ## Limits
