@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — 2026-12-24
+
+Reviews with a smaller model could come back empty after almost no work, and looked the same as a careful clean review.
+
+- New `--effort` flag (`effort` argument) for every agent. A model named without one now runs at `high`; before, it ran at that model's own default, which is `medium` for some. The result reports the effort used.
+- Reviewers list what they checked and whether they ran it. The result has it as `coverage`, and lenses that found nothing after fewer than 3 checks are named in `thin_lenses`. Claude reads the list for problems a reviewer noted but did not report.
+- Agents compare the change with the base, varying one thing at a time, and get the command to run the base. Something that worked before and no longer does is a finding even when it fails with a clear message.
+- The prompt no longer says that reporting nothing is "strongly preferred". It asks reviewers to try to break the change first, and never to invent a finding.
+
 ## 1.2.0 — 2026-12-23
 
 Ideas adapted from Lauren Tan's (@poteto) pstack skills; no new lenses.
